@@ -307,6 +307,12 @@
     border:2px solid var(--paper-line); border-radius:10px; padding:8px 14px; margin:0 0 8px;
   }
   .teacher-count{ font-family:'Nunito', sans-serif; font-size:12.5px; font-weight:700; color:var(--ink-soft); }
+  .group-filter{ display:flex; align-items:center; gap:8px; margin:0 0 8px; flex-wrap:wrap; }
+  .group-filter label{ font-family:'Fredoka', sans-serif; font-weight:600; font-size:13.5px; color:var(--ink); }
+  .group-filter select{
+    font-family:'Nunito', sans-serif; font-weight:700; font-size:13.5px; padding:6px 12px;
+    border-radius:10px; border:2px solid var(--ink); background:var(--card); color:var(--ink); cursor:pointer;
+  }
   .refresh-btn{
     font-family:'Fredoka', sans-serif; font-weight:600; font-size:13.5px; padding:8px 16px;
     border-radius:10px; border:2px solid var(--ink); background:var(--card); cursor:pointer; margin-bottom:14px;
@@ -1034,6 +1040,32 @@ function pctColor(pct){
   return '#E8573F';
 }
 
+/* Qrup adından yalnız ilk rəqəmi götürür: "5A", "A-5", "Qrup 5" -> "5" */
+function groupNum(g){
+  const m = String(g == null ? '' : g).match(/\d+/);
+  return m ? String(parseInt(m[0], 10)) : '';
+}
+window.__groupFilters = window.__groupFilters || {};
+
+function applyGroupFilter(sel){
+  const block = sel.closest('.teacher-group');
+  if(!block) return;
+  const val = sel.value;
+  window.__groupFilters[block.dataset.teacher] = val;
+  let shown = 0, total = 0;
+  block.querySelectorAll('tr.res-row').forEach(tr => {
+    total++;
+    const g = tr.dataset.gnum;
+    const ok = val === 'all' || (val === 'none' ? g === '' : g === val);
+    tr.style.display = ok ? '' : 'none';
+    const detail = tr.nextElementSibling;
+    if(!ok && detail && detail.classList.contains('detail-row')) detail.style.display = 'none';
+    if(ok) shown++;
+  });
+  const cnt = block.querySelector('.teacher-count');
+  if(cnt) cnt.textContent = val === 'all' ? `(${total} şagird)` : `(${shown} / ${total} şagird)`;
+}
+
 async function loadResults(){
   const wrap = document.getElementById('resultsTableWrap');
   if(!wrap) return;
@@ -1057,7 +1089,7 @@ async function loadResults(){
     const rows = records.map(r=>{
       const d = new Date(r.date);
       const dateStr = d.toLocaleDateString('az-AZ') + ' ' + d.toLocaleTimeString('az-AZ',{hour:'2-digit',minute:'2-digit'});
-      return `<tr>
+      return `<tr class="res-row" data-gnum="${groupNum(r.group)}">
         <td><button class="student-name-btn" onclick="toggleDetail('${r._key}')">${r.first} ${r.last}</button></td>
         <td>${r.group}</td>
         <td>${r.mc}/${mcData.length}</td>
@@ -1073,10 +1105,12 @@ async function loadResults(){
     });
 
     const byTeacher = {};
+    const byTeacherNums = {};
     records.forEach((r,i)=>{
       const t = r.teacher || 'Naməlum müəllim';
-      if(!byTeacher[t]) byTeacher[t] = [];
+      if(!byTeacher[t]){ byTeacher[t] = []; byTeacherNums[t] = []; }
       byTeacher[t].push(rows[i]);
+      byTeacherNums[t].push(groupNum(r.group));
     });
 
     const teacherOrder = ["Qaçay müəllim","Aysel müəllimə","Humay müəllimə","Tavat müəllimə",
@@ -1090,8 +1124,21 @@ async function loadResults(){
     });
 
     const groupsHtml = teacherNames.map(t=>{
-      return `<div class="teacher-group">
+      const nums = Array.from(new Set(byTeacherNums[t].filter(n => n !== ''))).sort((a,b) => a - b);
+      const hasNoNum = byTeacherNums[t].some(n => n === '');
+      const saved = window.__groupFilters[t];
+      const valid = saved === 'all' || (saved === 'none' && hasNoNum) || nums.indexOf(saved) !== -1;
+      const cur = valid ? saved : 'all';
+      const opts = ['<option value="all"' + (cur === 'all' ? ' selected' : '') + '>Hamısı</option>']
+        .concat(nums.map(n => '<option value="' + n + '"' + (cur === n ? ' selected' : '') + '>Qrup ' + n + '</option>'))
+        .concat(hasNoNum ? ['<option value="none"' + (cur === 'none' ? ' selected' : '') + '>Rəqəmsiz</option>'] : [])
+        .join('');
+      return `<div class="teacher-group" data-teacher="${escHtml(t)}">
         <h3 class="teacher-heading">🧑‍🏫 ${escHtml(t)} <span class="teacher-count">(${byTeacher[t].length} şagird)</span></h3>
+        <div class="group-filter">
+          <label>🔎 Qrup üzrə filtr:</label>
+          <select onchange="applyGroupFilter(this)">${opts}</select>
+        </div>
         <div class="results-table-wrap">
           <table class="results-table">
             <thead><tr>
@@ -1106,6 +1153,7 @@ async function loadResults(){
     }).join('');
 
     wrap.innerHTML = groupsHtml;
+    wrap.querySelectorAll('.group-filter select').forEach(applyGroupFilter);
   }catch(err){
     wrap.innerHTML = '<div class="empty-note">Nəticələr yüklənərkən xəta baş verdi.<br><span style="font-size:11px;color:var(--marker);">Detal: '+(err && err.message ? err.message : String(err))+'</span></div>';
     console.error('Load error:', err);
